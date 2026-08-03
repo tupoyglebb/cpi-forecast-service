@@ -124,6 +124,16 @@ class BacktestRequest(SeriesPayload):
 class ModelScore(BaseModel):
     model: str
     n_folds: int
+    n_diverged: int = Field(
+        default=0,
+        description=(
+            "Фолды, отброшенные из-за нечислового прогноза или ошибки обучения. "
+            "Больше нуля -- модель нестабильна, и метрика посчитана по подвыборке."
+        ),
+    )
+    reliability: float = Field(
+        default=1.0, ge=0, le=1, description="Доля фолдов, давших пригодный прогноз."
+    )
     mae: float
     rmse: float
     smape: float

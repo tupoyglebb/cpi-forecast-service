@@ -89,6 +89,8 @@ def run_backtest(req: BacktestRequest) -> BacktestResponse:
             ModelScore(
                 model=name,
                 n_folds=result.n_folds,
+                n_diverged=result.n_failed + result.n_nonfinite,
+                reliability=result.reliability,
                 mae=result.metrics["mae"],
                 rmse=result.metrics["rmse"],
                 smape=result.metrics["smape"],

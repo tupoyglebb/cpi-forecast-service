@@ -170,6 +170,17 @@ class SarimaxForecaster:
             "converged": float(bool(self._converged)),
         }
 
+    def residuals(self) -> np.ndarray:
+        """Остатки обученной модели.
+
+        Публичный доступ нужен для диагностики из ноутбука и скриптов, чтобы
+        им не приходилось лезть во внутренности statsmodels через приватные
+        атрибуты обёртки.
+        """
+        if self._res is None:
+            raise RuntimeError("модель не обучена")
+        return np.asarray(self._res.resid, dtype=float)
+
     def summary(self) -> str:
         if self._res is None:
             raise RuntimeError("модель не обучена")

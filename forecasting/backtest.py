@@ -40,6 +40,25 @@ class BacktestResult:
     n_folds: int
     metrics: dict[str, float]
     folds: list[FoldResult] = field(default_factory=list)
+    n_failed: int = 0
+    """Фолды, на которых обучение или прогноз бросили исключение."""
+    n_nonfinite: int = 0
+    """Фолды, где прогноз получился нечисловым (NaN/inf) -- расходимость."""
+
+    @property
+    def n_attempted(self) -> int:
+        return self.n_folds + self.n_failed + self.n_nonfinite
+
+    @property
+    def reliability(self) -> float:
+        """Доля фолдов, давших пригодный прогноз.
+
+        Значение меньше единицы -- сигнал, что метрика посчитана по подвыборке
+        и модель нестабильна. Метрику в этом случае нельзя сравнивать с
+        моделями, отработавшими на всех фолдах, не оговорив разницу.
+        """
+        total = self.n_attempted
+        return self.n_folds / total if total else 0.0
 
 
 def rolling_origin_backtest(
@@ -79,6 +98,8 @@ def rolling_origin_backtest(
     all_lower: list[float] = []
     all_upper: list[float] = []
     has_intervals = True
+    n_failed = 0
+    n_nonfinite = 0
 
     for origin in range(min_train_size, len(y) - horizon + 1, step):
         y_train = y[:origin]
@@ -89,8 +110,9 @@ def rolling_origin_backtest(
             model.fit(y_train)
             out = model.predict(horizon)
         except Exception:
-            # фолд, на котором модель не сошлась, исключается из оценки,
-            # но об этом должно быть видно по n_folds
+            # фолд, на котором обучение упало, исключается из оценки;
+            # счётчик не даёт этому пройти незамеченным
+            n_failed += 1
             continue
 
         lower = upper = None
@@ -101,6 +123,14 @@ def rolling_origin_backtest(
         else:
             pred = np.asarray(out, dtype=float)
             has_intervals = False
+
+        # Расходящийся оптимизатор не бросает исключение -- он молча возвращает
+        # NaN или inf. Без этой проверки одно такое значение превращает итоговую
+        # метрику в NaN, и модель выглядит просто "неизмеренной" вместо
+        # "нестабильной". Фолд отбрасываем, но считаем отдельно.
+        if not np.isfinite(pred).all():
+            n_nonfinite += 1
+            continue
 
         all_true.extend(y_test.tolist())
         all_pred.extend(pred.tolist())
@@ -120,7 +150,10 @@ def rolling_origin_backtest(
             )
 
     if not all_true:
-        raise RuntimeError("ни один фолд не удалось посчитать")
+        raise RuntimeError(
+            f"ни один фолд не удалось посчитать: {n_failed} упали с ошибкой, "
+            f"{n_nonfinite} дали нечисловой прогноз"
+        )
 
     y_true = np.asarray(all_true)
     y_pred = np.asarray(all_pred)
@@ -141,4 +174,6 @@ def rolling_origin_backtest(
         n_folds=len(folds) if keep_folds else len(y_true) // horizon,
         metrics=metrics,
         folds=folds,
+        n_failed=n_failed,
+        n_nonfinite=n_nonfinite,
     )

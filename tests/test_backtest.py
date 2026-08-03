@@ -98,3 +98,73 @@ def test_keep_folds_false_saves_memory():
     )
     assert res.folds == []
     assert res.n_folds > 0
+
+
+class _Diverging(NaiveForecaster):
+    """Модель, расходящаяся на заданных фолдах: возвращает NaN без исключения."""
+
+    bad_origins: set[int] = set()
+
+    def fit(self, y):
+        self._n = len(y)
+        return super().fit(y)
+
+    def predict(self, horizon):
+        out = super().predict(horizon)
+        if self._n in self.bad_origins:
+            out = out.astype(float).copy()
+            out[0] = np.nan
+        return out
+
+
+def test_nonfinite_forecast_does_not_poison_metrics():
+    """Один NaN не должен превращать итоговый MASE в NaN.
+
+    Расходящийся оптимизатор не бросает исключение -- он молча отдаёт NaN.
+    Без явной проверки метрика становится NaN, и модель выглядит просто
+    «неизмеренной» вместо «нестабильной».
+    """
+    y = list(np.tile([1.0, 4.0, 2.0, 7.0], 40) + np.arange(160) * 0.01)
+
+    _Diverging.bad_origins = {60, 63, 70}
+    res = rolling_origin_backtest(
+        _Diverging, y, horizon=3, min_train_size=50, step=1, season_length=4
+    )
+
+    assert np.isfinite(res.metrics["mase"]), "NaN протёк в метрику"
+    assert res.n_nonfinite == 3
+    assert res.n_failed == 0
+    assert res.reliability < 1.0
+
+
+def test_counters_are_zero_on_healthy_model():
+    y = list(range(120))
+    res = rolling_origin_backtest(NaiveForecaster, y, horizon=3, min_train_size=60)
+    assert res.n_failed == 0
+    assert res.n_nonfinite == 0
+    assert res.reliability == 1.0
+    assert res.n_attempted == res.n_folds
+
+
+def test_failing_model_counted_not_silently_dropped():
+    class Broken(NaiveForecaster):
+        def fit(self, y):
+            if len(y) % 2 == 0:
+                raise RuntimeError("не сошлось")
+            return super().fit(y)
+
+    y = list(range(120))
+    res = rolling_origin_backtest(Broken, y, horizon=3, min_train_size=60, step=1)
+    assert res.n_failed > 0
+    assert res.reliability < 1.0
+
+
+def test_all_folds_diverging_raises_with_diagnosis():
+    y = list(np.tile([1.0, 4.0, 2.0, 7.0], 20) + np.arange(80) * 0.01)
+    _Diverging.bad_origins = set(range(50, 80))
+
+    with pytest.raises(RuntimeError, match="нечисловой прогноз"):
+        rolling_origin_backtest(
+            _Diverging, y, horizon=3, min_train_size=50, step=1, season_length=4
+        )
+    _Diverging.bad_origins = set()

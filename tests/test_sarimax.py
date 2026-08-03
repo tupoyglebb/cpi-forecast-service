@@ -90,3 +90,15 @@ def test_no_convergence_warning_leaks_to_caller(seasonal_series, recwarn):
 
     SarimaxForecaster(SarimaxOrder(p=2, d=0, q=2, P=1, D=1, Q=1, m=12)).fit(seasonal_series)
     assert not [w for w in recwarn if issubclass(w.category, ConvergenceWarning)]
+
+
+def test_residuals_public_accessor(seasonal_series):
+    model = SarimaxForecaster(SarimaxOrder(p=1, d=0, q=0, P=1, D=0, Q=0, m=12)).fit(seasonal_series)
+    resid = model.residuals()
+    assert resid.shape == (len(seasonal_series),)
+    assert np.isfinite(resid).all()
+
+
+def test_residuals_before_fit_raises():
+    with pytest.raises(RuntimeError, match="не обучена"):
+        SarimaxForecaster().residuals()
